@@ -78,13 +78,22 @@ async function fillML(tpl,listings,cfg){
   z.file(p,ed.xml());return z.generateAsync({type:'uint8array',compression:'DEFLATE'});}
 function mlRows(listings,cfg){const o=[];
   listings.forEach(l=>variations(cfg).forEach(v=>{
-    const V={A:l.title,C:'Novo',D:v.cor,E:cfg.mlDesenho,F:v.tam,G:cfg.mlMarca,H:cfg.mlGenero,I:(l.manga==='Longa'?cfg.mlGuiaLonga:cfg.mlGuiaCurta)||'',J:photos(l,v.cor).join(','),K:cfg.mlSemCodigo,L:sku(l,v),M:cfg.estoque,N:l.price,O:l.descML,
+    const V={A:tML(l),C:'Novo',D:v.cor,E:cfg.mlDesenho,F:v.tam,G:cfg.mlMarca,H:cfg.mlGenero,I:(l.manga==='Longa'?cfg.mlGuiaLonga:cfg.mlGuiaCurta)||'',J:photos(l,v.cor).join(','),K:cfg.mlSemCodigo,L:sku(l,v),M:cfg.estoque,N:l.price,O:l.descML,
       P:cfg.mlTipo,R:'Mercado Envios',S:cfg.mlFrete,T:cfg.mlRetirar,U:cfg.mlGarantia,X:'Genérica',Y:'Camiseta',Z:cfg.mlEsporte,AA:l.material,AB:l.manga,AC:'Redonda',AD:'Não'};
     if(cfg.mlGarantia!=='Sem garantia'){V.V=Number(cfg.mlGarTempo);V.W=cfg.mlGarUnid}
     o.push(V)}));return o
 }
 // textos
-function titulo(l,cfg){return `Camiseta ${l.tecido==='Algodão'?'Algodão':'Dry Fit'} ${l.nome} Jiu Jitsu ${l.tecido==='Algodão'?'':'Poliéster '}Treino Luta BJJ`.replace(/\s+/g,' ').trim()}
+const ML_MAX=60;
+// Títulos: palavra-chave principal na frente, depois tecido e gênero, depois a estampa e termos extras enquanto couber.
+const GEN={Masculino:'Masculina',Feminino:'Feminina'};
+function montaTitulo(l,max,extras){const dry=l.tecido!=='Algodão',g=GEN[CF.mlGenero]||'',tec=dry?'Dry Fit':'Algodão';
+  const opts=[`Camiseta Jiu Jitsu ${tec} ${g} ${l.nome}`,`Camiseta Jiu Jitsu ${tec} ${l.nome}`,`Camiseta Jiu Jitsu ${l.nome}`].map(x=>x.replace(/\s+/g,' ').trim());
+  let t=opts.find(x=>x.length<=max)||opts[opts.length-1];
+  for(const w of extras(dry))if((t+' '+w).length<=max)t+=' '+w;return t}
+function titulo(l,cfg){return montaTitulo(l,120,dry=>['Camisa','BJJ','Treino','Luta','Academia',...(dry?['Poliéster','Proteção UV']:[])])}
+function tituloML(l){return montaTitulo(l,ML_MAX,()=>['BJJ','Treino','Luta'])}
+const tML=l=>l.titleML||tituloML(l);
 const MED={Curta:[[66,44],[69,47],[72,'51,5'],[75,'53,5']],Longa:[[66,44,'63,5'],[69,47,64],[72,'51,5',66],[75,'53,5',67]]};
 function descricao(l,plat,cfg){
   const dry=l.tecido!=='Algodão',tam=cfg.tamanhos,lg=l.manga==='Longa';
@@ -182,20 +191,22 @@ $('go').onclick=async()=>{
   try{const info=!!CF.fkey;
     for(const m of(mg==='Ambas'?['Curta','Longa']:[mg])){
       const l={nome,slug:slug(nome),manga:m,tecido:tec,composicao:$('comp').value.trim(),material:tec==='Algodão'?'Algodão':'Poliéster',price:tec==='Algodão'?+$(m==='Curta'?'pac':'pal').value:+CF[m==='Curta'?'pdc':'pdl'],urls:{}};
-      l.title=titulo(l,cf);l.descShopee=descricao(l,'Shopee',cf);l.descML=descricao(l,'Mercado Livre',cf);
+      l.title=titulo(l,cf);l.titleML=tituloML(l);l.descShopee=descricao(l,'Shopee',cf);l.descML=descricao(l,'Mercado Livre',cf);
       st(`Gerando mockups (${m})…`);const cvs={};for(const c of cf.cores)cvs[c]=await mock(m,c);
       if(info)try{for(const c of cf.cores){st(`Enviando foto ${m} ${c}…`);l.urls[c]=await fup(await jpg(cvs[c]),`${l.slug}-${m}-${c}.jpg`)}}catch(e){l.urls={};st('Fotos não enviadas: '+e.message,'er')}
       Q=Q.filter(x=>!(x.slug===l.slug&&x.manga===l.manga));Q.push(l);saveQ();if(CF.gsUrl){st('Enviando para o Google Sheets…');await syncGS([l],true)}
       const d=document.createElement('div');d.innerHTML=`<h2>${esc(l.nome)} · ${m}</h2><div class="m"></div>`;Object.values(cvs).forEach(cv=>d.querySelector('.m').appendChild(cv));$('out').appendChild(d)}
     renderQ();st(CF.gsUrl?'Adicionado à fila e enviado ao Google Sheets.':'Adicionado à fila. Gere o próximo ou baixe as planilhas.','ok')}finally{$('go').disabled=false}};
 function renderQ(){const q=$('q');if(!Q.length){q.innerHTML='<small>Fila vazia. Cada anúncio gerado entra aqui e as planilhas acumulam tudo.</small>';return}
-  q.innerHTML=`<table style="width:100%;border-collapse:collapse;font-size:13px">${Q.map((l,i)=>`<tr style="border-top:1px solid var(--l)"><td style="padding:6px">${i+1}</td><td>${esc(l.nome)}</td><td>${l.manga}</td><td>${l.tecido}</td><td>R$ ${l.price.toFixed(2).replace('.',',')}</td><td class="${l.urls&&l.urls.Preto?'ok':'er'}">${l.urls&&l.urls.Preto?'fotos ok':'sem fotos'}</td><td><button class="o" data-r="${i}">Remover</button></td></tr><tr><td></td><td colspan="6" style="padding-bottom:8px"><input type="text" data-t="${i}" value="${esc(l.title)}"><small>${l.title.length}/120 caracteres</small></td></tr>`).join('')}</table>
+  q.innerHTML=`<table style="width:100%;border-collapse:collapse;font-size:13px">${Q.map((l,i)=>`<tr style="border-top:1px solid var(--l)"><td style="padding:6px">${i+1}</td><td>${esc(l.nome)}</td><td>${l.manga}</td><td>${l.tecido}</td><td>R$ ${l.price.toFixed(2).replace('.',',')}</td><td class="${l.urls&&l.urls.Preto?'ok':'er'}">${l.urls&&l.urls.Preto?'fotos ok':'sem fotos'}</td><td><button class="o" data-r="${i}">Remover</button></td></tr><tr><td></td><td colspan="6" style="padding-bottom:8px"><small>Shopee</small><input type="text" data-t="${i}" value="${esc(l.title)}"><small>${l.title.length}/120 caracteres</small><br><small>Mercado Livre</small><input type="text" data-tm="${i}" value="${esc(tML(l))}"><small class="${tML(l).length>ML_MAX?'er':''}">${tML(l).length}/${ML_MAX} caracteres</small></td></tr>`).join('')}</table>
   <button id="xs">Baixar planilha Shopee (fila inteira)</button><button id="xm" class="o">Baixar planilha Mercado Livre (fila inteira)</button>${CF.gsUrl?'<button id="gs" class="o">Reenviar fila ao Google Sheets</button>':''}<button id="cl" class="o">Limpar fila</button>`;
   q.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{Q.splice(+b.dataset.r,1);saveQ();renderQ()});
   q.querySelectorAll('[data-t]').forEach(b=>b.oninput=()=>{Q[+b.dataset.t].title=b.value;saveQ();syncLater(Q[+b.dataset.t]);b.nextSibling.textContent=b.value.length+'/120 caracteres'});
+  q.querySelectorAll('[data-tm]').forEach(b=>b.oninput=()=>{const l=Q[+b.dataset.tm];l.titleML=b.value;saveQ();syncLater(l);const c=b.nextSibling;c.textContent=b.value.length+'/'+ML_MAX+' caracteres';c.className=b.value.length>ML_MAX?'er':''});
   if($('gs'))$('gs').onclick=()=>syncGS(Q);$('xs').onclick=()=>xl('s');$('xm').onclick=()=>xl('m');$('cl').onclick=()=>{if(confirm('Limpar a fila inteira? Faça isso depois de subir as planilhas.')){Q=[];saveQ();renderQ()}}}
 async function xl(w){const cf=cfgObj();
   if(Q.some(l=>!l.urls||!l.urls.Preto)&&!confirm('Algum anúncio está sem fotos, então os links das fotos ficarão vazios. Continuar?'))return;
+  if(w==='m'&&Q.some(l=>tML(l).length>ML_MAX)&&!confirm('Algum título do Mercado Livre passa de '+ML_MAX+' caracteres e será recusado. Continuar mesmo assim?'))return;
   if(w==='m'&&Q.some(l=>!(l.manga==='Longa'?CF.mlGuiaLonga:CF.mlGuiaCurta))&&!confirm('Falta o código do guia de tamanhos do Mercado Livre para algum anúncio da fila (manga curta ou longa, nas configurações). Continuar mesmo assim?'))return;
   if(w==='s')dl(await fillShopee(TPL_SH,Q,cf),'shopee-fila.xlsx',XL);else dl(await fillML(TPL_ML,Q,cf),'mercadolivre-fila.xlsx',XL)}
 renderQ();
