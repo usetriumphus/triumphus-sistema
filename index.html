@@ -60,6 +60,7 @@ function sheetEditor(xml){
 function variations(cfg){const o=[];cfg.cores.forEach(c=>cfg.tamanhos.forEach(t=>o.push({cor:c,tam:t})));return o}
 const sku=(l,v)=>`${l.slug}-${l.manga.toUpperCase()}-${v.cor.toUpperCase()}-${v.tam}`;
 function photos(l,cor){const o=cor==='Preto'?'Branco':'Preto',sp=v=>String(v||'').split(',').map(x=>x.trim()).filter(Boolean);
+  if(!l.urls||!l.urls[cor])return []; // sem o mockup, não deixa uma imagem fixa virar capa
   return [l.urls[cor],l.urls[o],...sp(CF[l.manga==='Longa'?'secTabLonga':'secTabCurta']),...sp(CF.secFixas)].filter(Boolean)}
 async function fillShopee(tpl,listings,cfg){
   const z=await JSZip.loadAsync(tpl,{base64:true}),p='xl/worksheets/sheet2.xml',ed=sheetEditor(await z.file(p).async('string'));
@@ -69,7 +70,7 @@ const intId=s=>{let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))>>>0;return Str
 function shRows(listings,cfg,stable){const o=[];
   listings.forEach((l,i)=>variations(cfg).forEach(v=>{const par=`${l.slug}-${l.manga.toUpperCase()}`;
     const imgs=photos(l,v.cor),V={A:Number(cfg.shCat),B:l.title,C:l.descShopee,D:par,E:stable?intId(par):String(i+1),F:'Cor',G:v.cor,H:l.urls[v.cor]||'',I:'Tamanho',J:v.tam,K:l.price,L:cfg.estoque,M:sku(l,v),N:Number(cfg.shChart),
-      R:imgs[0]||'',S:imgs[1]||'',T:imgs[2]||'',U:imgs[3]||'',V:imgs[4]||'',W:imgs[5]||'',X:imgs[6]||'',Y:imgs[7]||'',Z:imgs[8]||'',AA:cfg.peso,AB:cfg.c,AC:cfg.l,AD:cfg.a};
+      R:imgs[0]||'',S:imgs[1]||'',T:imgs[2]||'',U:imgs[3]||'',V:imgs[4]||'',W:imgs[5]||'',X:imgs[6]||'',Y:imgs[7]||'',Z:imgs[8]||'',AA:cfg.peso,AB:cfg.c,AC:cfg.l,AD:cfg.a,AM:'UN'};
     o.push(V)}));return o
 }
 async function fillML(tpl,listings,cfg){
@@ -177,9 +178,16 @@ async function syncGS(list,quiet){if(!CF.gsUrl)return;const cf=cfgObj();
   try{await fetch(CF.gsUrl,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({ml:mlRows(list,cf),shopee:shRows(list,cf,true)})});
     if(!quiet)st('Enviado para o Google Sheets ('+list.length+' anúncio'+(list.length>1?'s':'')+').','ok')}catch(e){st('Google Sheets não respondeu: '+e.message,'er')}}
 let gsT;const syncLater=l=>{clearTimeout(gsT);gsT=setTimeout(()=>syncGS([l],true),1500)};
-async function fup(blob,name){const fd=new FormData();fd.append('key',CF.fkey);fd.append('source',blob,name);
+async function fupDireto(blob,name){const fd=new FormData();fd.append('key',CF.fkey);fd.append('source',blob,name);
   const r=await fetch('https://freeimage.host/api/1/upload',{method:'POST',body:fd}),j=await r.json();
   if(!j.image||!j.image.url)throw new Error((j.error&&j.error.message)||j.status_txt||'falha no envio');return j.image.url}
+const b64=blob=>new Promise((ok,er)=>{const f=new FileReader();f.onload=()=>ok(String(f.result).split(',')[1]);f.onerror=er;f.readAsDataURL(blob)});
+// Envia pelo Google (Apps Script), que repassa ao FreeImage: evita o bloqueio do navegador.
+async function fupGoogle(blob,name){const r=await fetch(CF.gsUrl,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({acao:'upload',key:CF.fkey,nome:name,imagem:await b64(blob)})});
+  const j=await r.json();if(!j.url)throw new Error(j.erro||'falha no envio pelo Google');return j.url}
+async function fup(blob,name){let e1;try{return await fupDireto(blob,name)}catch(e){e1=e}
+  if(CF.gsUrl)try{return await fupGoogle(blob,name)}catch(e){throw new Error('direto: '+e1.message+' | pelo Google: '+e.message)}
+  throw e1}
 const jpg=cv=>new Promise(r=>cv.toBlob(r,'image/jpeg',.92));
 async function infoUrls(){const info=JSON.parse(sv.g('tri_info_fi')||'{}');
   for(const k of['tabelaCurta','tabelaLonga','faq'])if(!info[k]){st('Enviando imagem fixa: '+k+'…');info[k]=await fup(await(await fetch(INFO[k])).blob(),k+'.jpg');sv.s('tri_info_fi',JSON.stringify(info))}return info}
