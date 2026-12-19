@@ -20,7 +20,7 @@ textarea{height:150px;font-size:12px}button{background:var(--f);color:#0b0b0c;bo
 <label class="r" style="margin-top:10px;color:var(--f)"><input type="checkbox" id="same"> A mesma estampa serve nas duas cores (uso o mesmo arquivo nas duas)</label>
 <button id="go">Gerar mockups e textos</button><div id="st"></div></div>
 <div class="p"><h2>2. Último gerado</h2><div id="out"><small>Nada gerado ainda.</small></div></div><div class="p"><h2>3. Fila de produção</h2><div id="q"></div></div>
-<details class="p"><summary style="cursor:pointer">Configurações fixas (salvas neste navegador)</summary><div class="g g2" id="cfg" style="margin-top:12px"></div></details></div>
+<details class="p"><summary style="cursor:pointer">Configurações fixas (salvas neste navegador)</summary><div class="g g2" id="cfg" style="margin-top:12px"></div><button class="o" id="tgs" type="button">Testar conexão com o Google Sheets</button></details></div>
 <input type="file" id="fl" accept="image/*" hidden>
 <script>/*!
 
@@ -174,9 +174,15 @@ const dl=(u8,name,type)=>{const a=document.createElement('a');a.href=URL.createO
 const XL='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
 let Q=[];try{Q=JSON.parse(sv.g('tri_queue')||'[]')}catch(e){}
 const saveQ=()=>sv.s('tri_queue',JSON.stringify(Q));
-async function syncGS(list,quiet){if(!CF.gsUrl)return;const cf=cfgObj();
-  try{await fetch(CF.gsUrl,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({ml:mlRows(list,cf),shopee:shRows(list,cf,true)})});
-    if(!quiet)st('Enviado para o Google Sheets ('+list.length+' anúncio'+(list.length>1?'s':'')+').','ok')}catch(e){st('Google Sheets não respondeu: '+e.message,'er')}}
+// Envia ao Google e devolve um resumo legível do que aconteceu em cada planilha.
+const resumoGS=j=>['ml','shopee'].map(k=>{const v=j[k],n=k==='ml'?'ML':'Shopee';if(v==null)return n+': nada recebido';if(typeof v==='string')return n+': '+v;return `${n}: ${v.novas} novas, ${v.atualizadas} atualizadas`}).join(' · ')+(j.erro?' · erro: '+j.erro:'');
+async function syncGS(list,quiet){if(!CF.gsUrl)return'';const cf=cfgObj(),body=JSON.stringify({ml:mlRows(list,cf),shopee:shRows(list,cf,true)});let msg;
+  try{const r=await fetch(CF.gsUrl,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body});msg='Google Sheets → '+resumoGS(await r.json())}
+  catch(e){try{await fetch(CF.gsUrl,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body});msg='Google Sheets: enviado, mas sem confirmação ('+e.message+')'}catch(e2){msg='Google Sheets não respondeu: '+e2.message}}
+  if(!quiet)st(msg,/erro|não|nada/.test(msg)?'er':'ok');return msg}
+async function testaGS(){if(!CF.gsUrl)return st('Cole a URL do Google nas configurações primeiro.','er');
+  try{const j=await(await fetch(CF.gsUrl)).json();st('Teste do Google: '+JSON.stringify(j),j.versao>=3&&j.ml==='ok'&&j.shopee==='ok'?'ok':'er')}catch(e){st('Teste do Google falhou: '+e.message,'er')}}
+setTimeout(()=>{if($('tgs'))$('tgs').onclick=testaGS},0);
 let gsT;const syncLater=l=>{clearTimeout(gsT);gsT=setTimeout(()=>syncGS([l],true),1500)};
 async function fupDireto(blob,name){const fd=new FormData();fd.append('key',CF.fkey);fd.append('source',blob,name);
   const r=await fetch('https://freeimage.host/api/1/upload',{method:'POST',body:fd}),j=await r.json();
@@ -196,15 +202,16 @@ $('go').onclick=async()=>{
   if(!nome)return st('Digite o nome da estampa.','er');if(!S.A||(!$('same').checked&&!S.B))return st('Faltam estampas: coloque a da camisa preta e a da branca, ou marque que a mesma serve nas duas.','er');
   if(tec==='Algodão'&&(!$('comp').value.trim()||!$('pac').value||!$('pal').value))return st('Algodão: preencha composição e preços.','er');
   $('go').disabled=true;$('out').innerHTML='';
-  try{const info=!!CF.fkey;
+  const avisos=[];
+  try{const info=!!CF.fkey;if(!info)avisos.push('sem chave do FreeImage nas configurações');
     for(const m of(mg==='Ambas'?['Curta','Longa']:[mg])){
       const l={nome,slug:slug(nome),manga:m,tecido:tec,composicao:$('comp').value.trim(),material:tec==='Algodão'?'Algodão':'Poliéster',price:tec==='Algodão'?+$(m==='Curta'?'pac':'pal').value:+CF[m==='Curta'?'pdc':'pdl'],urls:{}};
       l.title=titulo(l,cf);l.titleML=tituloML(l);l.descShopee=descricao(l,'Shopee',cf);l.descML=descricao(l,'Mercado Livre',cf);
       st(`Gerando mockups (${m})…`);const cvs={};for(const c of cf.cores)cvs[c]=await mock(m,c);
-      if(info)try{for(const c of cf.cores){st(`Enviando foto ${m} ${c}…`);l.urls[c]=await fup(await jpg(cvs[c]),`${l.slug}-${m}-${c}.jpg`)}}catch(e){l.urls={};st('Fotos não enviadas: '+e.message,'er')}
-      Q=Q.filter(x=>!(x.slug===l.slug&&x.manga===l.manga));Q.push(l);saveQ();if(CF.gsUrl){st('Enviando para o Google Sheets…');await syncGS([l],true)}
+      if(info)try{for(const c of cf.cores){st(`Enviando foto ${m} ${c}…`);l.urls[c]=await fup(await jpg(cvs[c]),`${l.slug}-${m}-${c}.jpg`)}}catch(e){l.urls={};avisos.push(`fotos ${m} não enviadas (${e.message})`)}
+      Q=Q.filter(x=>!(x.slug===l.slug&&x.manga===l.manga));Q.push(l);saveQ();if(CF.gsUrl){st('Enviando para o Google Sheets…');avisos.push(m+': '+await syncGS([l],true))}
       const d=document.createElement('div');d.innerHTML=`<h2>${esc(l.nome)} · ${m}</h2><div class="m"></div>`;Object.values(cvs).forEach(cv=>d.querySelector('.m').appendChild(cv));$('out').appendChild(d)}
-    renderQ();st(CF.gsUrl?'Adicionado à fila e enviado ao Google Sheets.':'Adicionado à fila. Gere o próximo ou baixe as planilhas.','ok')}finally{$('go').disabled=false}};
+    renderQ();const ruim=avisos.some(a=>/não|erro|nada|sem /.test(a));st('Adicionado à fila. '+avisos.join(' | '),ruim?'er':'ok')}finally{$('go').disabled=false}};
 function renderQ(){const q=$('q');if(!Q.length){q.innerHTML='<small>Fila vazia. Cada anúncio gerado entra aqui e as planilhas acumulam tudo.</small>';return}
   q.innerHTML=`<table style="width:100%;border-collapse:collapse;font-size:13px">${Q.map((l,i)=>`<tr style="border-top:1px solid var(--l)"><td style="padding:6px">${i+1}</td><td>${esc(l.nome)}</td><td>${l.manga}</td><td>${l.tecido}</td><td>R$ ${l.price.toFixed(2).replace('.',',')}</td><td class="${l.urls&&l.urls.Preto?'ok':'er'}">${l.urls&&l.urls.Preto?'fotos ok':'sem fotos'}</td><td><button class="o" data-r="${i}">Remover</button></td></tr><tr><td></td><td colspan="6" style="padding-bottom:8px"><small>Shopee</small><input type="text" data-t="${i}" value="${esc(l.title)}"><small>${l.title.length}/120 caracteres</small><br><small>Mercado Livre</small><input type="text" data-tm="${i}" value="${esc(tML(l))}"><small class="${tML(l).length>ML_MAX?'er':''}">${tML(l).length}/${ML_MAX} caracteres</small></td></tr>`).join('')}</table>
   <button id="xs">Baixar planilha Shopee (fila inteira)</button><button id="xm" class="o">Baixar planilha Mercado Livre (fila inteira)</button>${CF.gsUrl?'<button id="gs" class="o">Reenviar fila ao Google Sheets</button>':''}<button id="cl" class="o">Limpar fila</button>`;
